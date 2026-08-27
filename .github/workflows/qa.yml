@@ -1,0 +1,58 @@
+name: QA Pipeline
+
+on:
+  push:
+    branches: [ '**' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  qa-tests:
+    name: Run QA tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run tests
+        run: |
+          echo "Replace this with your real test command (e.g. npm test, pytest, playwright test)"
+          # Placeholder so this job has something to pass/fail on until real tests are added.
+          exit 0
+
+  notify-jira:
+    name: Report QA result to Jira (via Pipedream)
+    needs: [qa-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extract Jira ticket key from branch name
+        id: ticket
+        run: |
+          BRANCH="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}"
+          KEY=$(echo "$BRANCH" | grep -oE '[A-Z]+-[0-9]+' | head -n1)
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Report result to Pipedream
+        if: steps.ticket.outputs.key != ''
+        run: |
+          STATUS="${{ needs.qa-tests.result == 'success' && 'success' || 'failure' }}"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+          curl -s -X POST "${{ secrets.PIPEDREAM_WEBHOOK_URL }}" \
+            -H "Content-Type: application/json" \
+            -d @- <<PAYLOAD
+          {
+            "status": "$STATUS",
+            "ticket_key": "${{ steps.ticket.outputs.key }}",
+            "repo": "${{ github.repository }}",
+            "run_url": "$RUN_URL",
+            "branch": "${{ github.head_ref || github.ref_name }}",
+            "commit_sha": "${{ github.sha }}",
+            "test_summary": "See run for full logs: $RUN_URL"
+          }
+          PAYLOAD
+
+      - name: Skip notify (no Jira ticket key in branch name)
+        if: steps.ticket.outputs.key == ''
+        run: echo "Branch '${{ github.head_ref || github.ref_name }}' has no PROJ-123-style ticket key - skipping Jira sync."
